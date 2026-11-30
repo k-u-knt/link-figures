@@ -467,6 +467,25 @@
   cursor: default;
 }
 
+/* A picture on the stage is not a target of the pointer: the pointer goes through it to what it is in, so it has that
+   cursor (the arrow over a node, as over any other; an armed tool's; a pan's; a crop's) and a press on it is a press on
+   the node. A theme's own way with images does not reach it (Things 3: a magnifier over an image, and one pressed is
+   zoomed to fill the window with `position: fixed`, which inside the viewport's transform made the picture vanish). */
+.lf-stage img,
+.lf-stage .image-embed {
+  pointer-events: none;
+}
+
+/* In a live link the picture is the link's (see `isOwnClick`): it takes the press, and has the link's cursor (the
+   theme's selector for a pressed image is more specific than any here, so this is `!important`). */
+.lf-stage .lf-live-links a :is(img, .image-embed) {
+  pointer-events: auto;
+}
+
+.lf-stage .lf-live-links a img {
+  cursor: inherit !important;
+}
+
 /* A tool is armed: the next press on a page places it. Its own cursor, set on the stage by the view, or a crosshair. */
 .lf-stage.lf-tool-armed,
 .lf-stage.lf-tool-armed * {

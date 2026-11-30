@@ -599,6 +599,14 @@
   color: var(--lf-ink, #000000);
 }
 
+/* Text the theme colours for its own background, past the paper's ink, is the ink of the text it is in: bold text
+   (Things 3: white in dark mode, with `!important`, in a stylesheet after this one, so this is `!important` and more
+   specific than the theme), a table's header (Obsidian builds its colour from the theme's text colour on `body`) and a
+   link (the theme's accent; not live on paper). A tag keeps its colour: it is drawn on a background of its own. */
+.lf-page .lf-content.markdown-rendered :is(strong, b, th, a:not(.tag)) {
+  color: inherit !important;
+}
+
 .lf-placeholder {
   position: absolute;
   inset: 0;

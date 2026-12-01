@@ -153,7 +153,7 @@ const parses = (text: string): boolean => {
 const ids = (text: string) => loadDocument(text).doc.nodes.map((n) => n.id).sort();
 
 /** A vault holding one figure file, as Obsidian's behaves for what the view and the API do with it. */
-function setup(initialText = newFigureText("a4-portrait", 1), options: { linkQueue?: boolean } = {}) {
+function setup(initialText = newFigureText("a4-portrait", 1), options: { linkQueue?: boolean; viewOnly?: boolean } = {}) {
   const registries = createRegistries();
   registerBuiltinCommands({ registries, addCommand: () => undefined, activeFigureView: () => null } as never);
   registries.nodeTypes.register(shapeNodeType);
@@ -257,7 +257,7 @@ function setup(initialText = newFigureText("a4-portrait", 1), options: { linkQue
   const fileManager: Record<string, unknown> = options.linkQueue === false ? {} : { updateQueue, inProgressUpdates: null };
   const app = { vault, metadataCache, workspace: {}, fileManager };
   const figureWrites = new FigureWrites();
-  const plugin = { app, registries, access: { resolveLink: () => null }, decoders: {}, figureWrites, settings: undefined };
+  const plugin = { app, registries, access: { resolveLink: () => null }, decoders: {}, figureWrites, settings: undefined, viewOnly: options.viewOnly === true };
 
   let view: LinkFiguresView | null = null;
   const makeView = () => {
@@ -732,6 +732,22 @@ describe("a rename's link update in Obsidian, and the view's own save", () => {
     expect(t.writes.slice(damaged + 1)).toEqual([]);
   });
 
+  test("in a view-only view (a phone, a tablet) a file damaged during a rename's link update is not repaired: no backup is written, and it is shown as it is", async () => {
+    const t = setup(twoNoteCards(), { linkQueue: false, viewOnly: true });
+    const view = await t.opened();
+    // A note the figure links to is renamed: on the desktop this opens the window in which damage is repaired.
+    const note = Object.assign(new TFile(), { path: "Notes/Cards legend 2.md", name: "Cards legend 2.md" });
+    (view as unknown as { onVaultRename(file: unknown, oldPath: string): void }).onVaultRename(note, `${LEGEND}.md`);
+    const damaged = t.disk.text.replace('"nodes"', '"nodes" broken');
+    expect(parses(damaged)).toBe(false);
+    t.externalWrite(damaged);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(t.writes.map((w) => w.by)).toEqual(["external"]);
+    expect(t.vault.create).not.toHaveBeenCalled();
+    expect([view.held, view.hasDocument()]).toEqual([true, false]);
+    expect(t.disk.text).toBe(damaged);
+  });
+
   test("a backup name that is taken gets the next free one; a taken name is no failed backup", async () => {
     const t = setup(twoNoteCards(), { linkQueue: false });
     await t.opened();
@@ -869,5 +885,67 @@ describe("a rename's link update in Obsidian, and the view's own save", () => {
     expect(ids(t.disk.text)).toEqual(["c-1"]);
     expect(linkOf(t.disk.text, "c-1")).toBe("Notes/Cards legend 2");
     expect(notices).toEqual([]);
+  });
+});
+
+describe("a view-only view (the plugin on a phone or a tablet)", () => {
+  /** The figure with one more shape, as another device would have saved it. */
+  const withShape = (text: string, id: string) => {
+    const { doc, parsed } = loadDocument(text);
+    doc.nodes.push({ ...shapeNodeDefaults(doc.pages[0], { kind: "rect", x: 10, y: 10, width: 20, height: 20 }, []), id });
+    return serializeFigureFile(doc, parsed);
+  };
+
+  test("it is read-only though its file was read", async () => {
+    const t = setup(undefined, { viewOnly: true });
+    const view = await t.opened();
+    expect([view.readOnly, view.held, view.hasDocument()]).toEqual([true, false, true]);
+  });
+
+  test("an editing view of a file that was read is neither held nor read-only", async () => {
+    const t = setup();
+    const view = await t.opened();
+    expect([view.readOnly, view.held]).toEqual([false, false]);
+  });
+
+  test("it writes nothing: not on a save, not when it closes", async () => {
+    const t = setup(undefined, { viewOnly: true });
+    const view = await t.opened();
+    const before = t.disk.text;
+    // An edit that got into the store all the same (nothing in the view makes one).
+    view.store.commit("stray", (draft) => void (draft.pages[0].name = "Changed"));
+    await vi.advanceTimersByTimeAsync(5000);
+    void view.save();
+    await vi.advanceTimersByTimeAsync(5000);
+    const closing = view.onUnloadFile(view.file!);
+    await vi.advanceTimersByTimeAsync(5000);
+    await closing;
+    expect(t.writes).toEqual([]);
+    expect(t.disk.text).toBe(before);
+  });
+
+  test("it hands back the text it read, whatever its store holds", async () => {
+    const t = setup(undefined, { viewOnly: true });
+    const view = await t.opened();
+    view.store.commit("stray", (draft) => void (draft.pages[0].name = "Changed"));
+    expect(view.getViewData()).toBe(t.disk.text);
+  });
+
+  test("it takes up a change of its file, and writes nothing", async () => {
+    const t = setup(undefined, { viewOnly: true });
+    const view = await t.opened();
+    const theirs = withShape(t.disk.text, "theirs");
+    t.externalWrite(theirs);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(view.store.doc.nodes.map((n) => n.id)).toEqual(["theirs"]);
+    expect(view.getViewData()).toBe(theirs);
+    expect(t.writes.map((w) => w.by)).toEqual(["external"]);
+  });
+
+  test("a file that cannot be read is held there too", async () => {
+    const bad = newFigureText("a4-portrait", 1).replace('"nodes": []', '"nodes": [ { } { } ]');
+    const t = setup(bad, { viewOnly: true });
+    const view = await t.opened();
+    expect([view.readOnly, view.held, view.hasDocument()]).toEqual([true, true, false]);
   });
 });

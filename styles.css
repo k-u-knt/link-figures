@@ -1033,3 +1033,52 @@
 .suggestion-container.lf-link-suggest {
   position: fixed;
 }
+
+/* View only: on a phone or a tablet a figure is looked at, never edited (`.lf-view-only` on the view, see
+   `LinkFiguresPlugin.viewOnly`). The touches are the canvas's: one finger pans it and two pinch-zoom it (`PanZoomGesture`),
+   so the browser is to leave them alone, on the stage and on everything drawn in it. */
+.lf-view-only .lf-stage,
+.lf-view-only .lf-viewport,
+.lf-view-only .lf-viewport * {
+  touch-action: none;
+}
+
+.lf-view-only .lf-stage {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* The text of a file that could not be read still scrolls and can be selected. */
+.lf-view-only .lf-error {
+  touch-action: pan-y;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* Only what a read-only view runs is shown (Previous page, Next page, Fit page, Zoom to 100%): a disabled button is one
+   that edits, or that has nothing to act on. */
+.lf-view-only .lf-toolbar .clickable-icon:disabled,
+.lf-view-only .lf-toolbar .lf-sep {
+  display: none;
+}
+
+/* A finger needs a larger button than a pointer does. */
+.lf-view-only .lf-toolbar .clickable-icon {
+  min-width: 44px;
+  min-height: 40px;
+}
+
+/* Says why the toolbar is so short, at its far end. */
+.lf-view-only-note {
+  margin-left: auto;
+  padding: 0 var(--size-4-2);
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* A task's checkbox in a note card would write the note: it does not take a tap. */
+.lf-view-only .lf-card-embed .task-list-item-checkbox {
+  pointer-events: none;
+}

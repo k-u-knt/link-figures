@@ -9,7 +9,7 @@ vi.mock("obsidian", () => ({ setIcon: (el: FakeEl, name: string) => void icons.p
 
 const { Toolbar } = await import("../../src/view/toolbar");
 
-function setup(commands: Command[]) {
+function setup(commands: Command[], viewOnly = false) {
   const registries = createRegistries();
   for (const c of commands) registries.commands.register(c);
   const store = new DocumentStore(createDocument("a4-portrait"));
@@ -20,7 +20,7 @@ function setup(commands: Command[]) {
     armedTool: null as Command | null,
     store,
     stageEl: Object.assign(stage, { focus: () => void ran.push("focus-stage") }),
-    plugin: { registries },
+    plugin: { registries, viewOnly },
     commandContext: () => ({ store, selection: [] as string[] }),
     runCommand: (c: Command) => void ran.push(`run:${c.id}`),
   };
@@ -139,4 +139,21 @@ test("tools and state commands with an active flag report aria-pressed as they a
   expect(pressed()).toEqual(["true", "false", "false"]);
   expect("aria-pressed" in undo.attrs).toBe(false);
   expect("aria-pressed" in snap.attrs).toBe(false);
+});
+
+test("in a read-only view only a command that changes nothing (readOnlySafe) is enabled", () => {
+  const { el, toolbar, view } = setup([cmd("delete", "edit"), { ...cmd("fit", "view"), readOnlySafe: true }, { ...cmd("next", "view", () => false), readOnlySafe: true }]);
+  const buttons = () => el.children.filter((c) => c.tag === "button").map((b) => b.disabled);
+  expect(buttons()).toEqual([false, false, true]);
+  view.readOnly = true;
+  toolbar.render();
+  expect(buttons()).toEqual([true, false, true]);
+});
+
+test("a view-only toolbar ends with the words View only, and no other toolbar has them", () => {
+  const note = (el: FakeEl) => el.children.filter((c) => c.hasClass("lf-view-only-note"));
+  const viewOnly = setup([cmd("fit", "view")], true);
+  expect(note(viewOnly.el).map((c) => c.text)).toEqual(["View only"]);
+  expect(viewOnly.el.children[viewOnly.el.children.length - 1].hasClass("lf-view-only-note")).toBe(true);
+  expect(note(setup([cmd("fit", "view")]).el)).toEqual([]);
 });

@@ -1,10 +1,10 @@
 # Link Figures
 
-Link Figures is an Obsidian desktop plugin: a page-based figure and slide editor where every panel is a live link to its source, so a figure updates when the image, PDF or TIFF behind it changes.
+Link Figures is an Obsidian plugin: a page-based figure and slide editor where every panel is a live link to its source, so a figure updates when the image, PDF or TIFF behind it changes.
 
 A figure is a note (`<name>.lnkfig.md`) that lists its links in a `## Links` section and holds the layout as JSON. Obsidian keeps those links up to date when a source is renamed or moved, like any other link in your vault.
 
-Status: milestone 2, part 1: shapes, connectors, paints and scripting are in, on top of the milestone 1 walking skeleton. Desktop only.
+Status: milestone 2, part 1: shapes, connectors, paints and scripting are in, on top of the milestone 1 walking skeleton. Figures are edited on the desktop; on an iPad or an iPhone they are opened view only (see iPad and iPhone).
 
 ## Usage
 
@@ -52,6 +52,28 @@ PNG and TIFF draw the same page SVG as the SVG and PDF exports, so all four look
 - `installed fonts could not be read (Obsidian was not visible) — fonts substituted` (Obsidian refuses the font list while its window is hidden; export with the window showing)
 
 A warning that comes from a label or an SVG panel starts with its name. A linked SVG's fonts are read from its `font-family`, its `font` shorthand (as matplotlib writes with `svg.fonttype: none`) and its style rules, and a list such as `Calibri, sans-serif` tries each name in turn; Arial, Helvetica or Times New Roman in a list is used as the standard font and ends the search. Each embedded face is named by its own PostScript name (`Georgia-Bold`), without the six-letter subset prefix, so a preflight tool may not list them as subsets. An installed font called Helvetica, Times or Courier is embedded under the name `Helvetica-Embedded` (and so on) where its PostScript name is one of the standard fonts' own. An SVG export is not changed by any of this: it keeps the family names and embeds nothing.
+
+## iPad and iPhone
+
+On Obsidian's mobile app (iPad and iPhone) a figure opens **view only**: it is drawn as on the desktop, and nothing in the view can change its file. Opening and closing a figure there never rewrites it.
+
+**What works.**
+
+- Drag with one finger to move the canvas, and pinch with two fingers to zoom.
+- The toolbar holds four buttons, "Previous page", "Next page", "Fit page" and "Zoom to 100%", and the words "View only". The first two are also in the desktop toolbar and the command palette.
+- A tap on a link in a card, or on a note card's label, opens the note.
+- When sync brings a newer version of the figure file, the open figure follows it.
+- Renaming or moving a note still updates the links to it in every figure, as on the desktop: Obsidian rewrites the `## Links` sections, and the plugin rewrites the links in card text.
+
+**What does not.**
+
+- Any editing: selecting, moving, resizing, drawing, the inspector (it is hidden), the right-click menu, dropping and pasting, and editing a card. A task's checkbox in a note card does not respond to a tap.
+- "New figure" and "Export" are not offered.
+- Opening a panel's source: its link badge is made for a mouse pointer (it appears under the pointer and is drawn at the figure's zoom).
+- Scrolling inside a card: every drag on the canvas moves the canvas.
+- Fonts that are not on the device: a label set in one is drawn in a fallback font, so its text can be wider or narrower than on the desktop.
+
+**Not yet checked on a device.** All of this was checked in Obsidian's phone and tablet emulation on a Mac, with emulated touches. On a real iPad or iPhone, Obsidian runs on the Safari engine, and the Apple Pencil and a trackpad send their own events: panning, pinching, the toolbar and how figures are drawn there are still to be checked.
 
 ## Shapes and connectors
 
@@ -119,7 +141,7 @@ On a **locked card** the bar shows only Page and Open source. In a **read-only v
 
 **`card.tie`** sets a card's one page tie: `card.tie { id, page }` ties the card (centre) to the page (centre), re-aiming the card's first page tie (its id and look stay) and deleting any others, or making a straight connector when there is none; `page: null` removes all the card's page ties. A card already tied that way is left alone (no undo step). Each choice is its own undo step. It is refused, with a `CommandError` starting `card.tie:`, for a node that is not there, for an item that cannot be tied to a page, for a page that is not the figure's (for example one deleted while the dropdown was open), and when a tie it would move or delete is locked (`a tie of "<id>" is locked`). **`card.convert`** `{ id }` is one undo step, and is refused (`card.convert: "<id>" is not a note card`) for anything but a note card.
 
-**Adding to the bar from a plugin.** A command appears in the bar of a node type by listing the type's id in `Command.itemBar` (`["card"]` for cards). Optional `itemBarOrder` (lower first), `itemBarShows(ctx, id)` (whether to show it for this item now), `itemBarChoice(ctx, id)` (makes the entry a dropdown, as Page is) and `readOnlySafe: true` (a command that changes nothing, which the bar offers in a read-only view too) go with it. A command with an `id` parameter runs with `{ id: <the card> }`, and a dropdown's choice in its own parameter; any other command runs on the selection, as a toolbar button does. One that does not apply is shown disabled.
+**Adding to the bar from a plugin.** A command appears in the bar of a node type by listing the type's id in `Command.itemBar` (`["card"]` for cards). Optional `itemBarOrder` (lower first), `itemBarShows(ctx, id)` (whether to show it for this item now), `itemBarChoice(ctx, id)` (makes the entry a dropdown, as Page is) and `readOnlySafe: true` (a command that changes nothing, which a read-only view still offers: in the bar, in the toolbar and in the command palette; on an iPad or an iPhone every view is read-only) go with it. A command with an `id` parameter runs with `{ id: <the card> }`, and a dropdown's choice in its own parameter; any other command runs on the selection, as a toolbar button does. One that does not apply is shown disabled.
 
 **A card never overlaps a page's paper.** It keeps 4 mm clear of every page. Placing a card on paper puts it just outside; dragging stops it at the edge and lets it slide along; resizing stops at the edge; `node.move` and `node.update` push it out by the smallest move; and when a page is added, resized or moved into a card, the card is pushed out in the same edit. Cards can be selected, moved, resized, grouped, locked, duplicated and deleted like any item. Deleting a page does not delete the cards placed against it: they move to the nearest remaining page and keep their place on the canvas (one undo step brings it all back).
 

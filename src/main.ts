@@ -1,4 +1,4 @@
-import { MarkdownView, Notice, Plugin, TFile, normalizePath, type WorkspaceLeaf } from "obsidian";
+import { MarkdownView, Notice, Platform, Plugin, TFile, normalizePath, type WorkspaceLeaf } from "obsidian";
 import { createApi, type LinkFiguresApi } from "./api";
 import { readHeadlessFigure, type FigureFiles } from "./commands/headless";
 import { afterLinkUpdates } from "./links/link-updates";
@@ -48,11 +48,18 @@ import { LinkFiguresView } from "./view/figure-view";
 import { createFigureFile, writeNewFigureFile } from "./view/new-figure";
 import { hasFigureMarker, installOpenHook, showInFigureView } from "./view/open-hook";
 import { installViewStateRewrite } from "./view/view-state-rewrite";
+import { callTarget, renameTarget } from "./view/write-target";
 
 const NEW_FIGURE_NAME = "Untitled figure";
 
 export default class LinkFiguresPlugin extends Plugin {
   settings: LinkFiguresSettings = { ...DEFAULT_SETTINGS };
+  /**
+   * Whether figures are only looked at here, never edited: on a phone or a tablet. Every figure view is then read-only
+   * (`LinkFiguresView.readOnly`) and never writes its file; what does write a figure (an API call, a rename followed
+   * into a card's links) goes to the file, and the views take the change up from it. The one place that decides it.
+   */
+  readonly viewOnly: boolean = Platform.isMobile === true;
   registries: Registries = createRegistries();
   /** Paths the user chose to see as markdown this session; the open hook leaves them alone. */
   forcedMarkdown = new Set<string>();
@@ -77,7 +84,8 @@ export default class LinkFiguresPlugin extends Plugin {
     registries: this.registries,
     files: this.figureFiles,
     normalizePath,
-    openFigure: (path) => this.openFigureView(path),
+    // A view-only view is never what a call edits: the call goes to the file, and the view follows the file.
+    openFigure: (path) => callTarget(this.openFigureView(path), this.viewOnly),
     loadingFigure: (path) => this.loadingFigureViews(path),
     noteBlockId: (path, line) => this.blockIds.blockId(path, line),
     exportFigure: (path, request) => this.exportFigureAt(path, request),
@@ -179,11 +187,15 @@ export default class LinkFiguresPlugin extends Plugin {
     installOpenHook(this);
     this.register(installViewStateRewrite(this));
 
-    this.addCommand({
-      id: "new-figure",
-      name: "New figure",
-      callback: () => void this.attempt("create the figure", () => this.newFigure()),
-    });
+    // A figure made where it cannot be edited would stay empty: not offered in view-only mode.
+    if (!this.viewOnly) {
+      this.addCommand({
+        id: "new-figure",
+        name: "New figure",
+        callback: () => void this.attempt("create the figure", () => this.newFigure()),
+      });
+      this.addRibbonIcon("image", "New figure", () => void this.attempt("create the figure", () => this.newFigure()));
+    }
     this.addCommand({
       id: "open-as-markdown",
       name: "Open as markdown",
@@ -207,7 +219,6 @@ export default class LinkFiguresPlugin extends Plugin {
       },
     });
 
-    this.addRibbonIcon("image", "New figure", () => void this.attempt("create the figure", () => this.newFigure()));
     this.addSettingTab(new LinkFiguresSettingTab(this.app, this));
   }
 
@@ -307,10 +318,11 @@ export default class LinkFiguresPlugin extends Plugin {
         const views = this.app.workspace
           .getLeavesOfType(VIEW_TYPE)
           .flatMap((leaf) => (leaf.view instanceof LinkFiguresView && leaf.view.file?.path === path && leaf.view.hasDocument() ? [leaf.view] : []));
-        // One held over damage is not written, by its view or here.
-        if (views.some((view) => view.readOnly)) return "held";
-        if (views.length === 0) return null;
-        const open: OpenFigureLinks = { renameLinks: (rename) => views.forEach((view) => view.renameLinks(rename)) };
+        // One held over damage is not written, by its view or here; a view-only view does not write either: the file
+        // is rewritten, as a closed figure's is, and the view takes it up.
+        const target = renameTarget(views, this.viewOnly);
+        if (target === "held" || target === null) return target;
+        const open: OpenFigureLinks = { renameLinks: (rename) => target.forEach((view) => view.renameLinks(rename)) };
         return open;
       },
       read: (path) => vault.cachedRead(this.vaultFile(path)),

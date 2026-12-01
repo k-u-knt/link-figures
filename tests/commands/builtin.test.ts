@@ -31,6 +31,7 @@ class FakeView implements EditorView {
   focusPage() { return pageInFocus(this.store.doc, this.selection, this.currentPage())!; }
   setSelection(ids: NodeId[]): void { this.selection = ids; }
   fitPage(): void { this.calls.push("fit"); }
+  stepPage(by: number): void { this.calls.push(`step:${by}`); }
   zoomTo(z: number): void { this.calls.push(`zoom:${z}`); }
   requestExport(): void { this.calls.push("export"); }
   openLink(linktext: string): void { this.calls.push(`open:${linktext}`); }
@@ -108,6 +109,8 @@ test("the built-in commands, in toolbar order, with the icons and groups of the 
     "arrange/reset-aspect/ratio",
     "page/add-page/file-plus",
     "page/delete-page/file-minus",
+    "view/page.previous/chevron-up",
+    "view/page.next/chevron-down",
     "view/fit-page/maximize",
     "view/snap.toggle/magnet",
     "view/zoom-100/search",
@@ -141,13 +144,15 @@ test("a palette command acts on the active figure view, and only when it applies
 
 test("palette commands are hidden when no figure view is active, and when the view is read-only", () => {
   const { plugin, view } = setup();
-  const fit = plugin.commands.find((c) => c.id === "lf-fit-page");
+  // One that edits: a command that changes nothing is still offered to a read-only view (see the last suite).
+  const addPage = plugin.commands.find((c) => c.id === "lf-add-page");
+  expect(addPage.checkCallback(true)).toBe(true);
   view.readOnly = true;
-  expect(fit.checkCallback(true)).toBe(false);
-  expect(fit.checkCallback(false)).toBe(false);
+  expect(addPage.checkCallback(true)).toBe(false);
+  expect(addPage.checkCallback(false)).toBe(false);
   view.readOnly = false;
   plugin.activeFigureView = () => null;
-  expect(fit.checkCallback(true)).toBe(false);
+  expect(addPage.checkCallback(true)).toBe(false);
 });
 
 test("undo and redo apply with history, and act on the store", () => {
@@ -226,7 +231,7 @@ describe("commands that act on nodes take ids", () => {
 test("the commands that need a view are flagged, and the rest are not", () => {
   const { plugin } = setup();
   const needsView = plugin.registries.commands.all().filter((c) => c.needsView).map((c) => c.id).sort();
-  expect(needsView).toEqual(["export", "fit-page", "insert-text", "open-source", "reset-aspect", "snap.toggle", "zoom-100"]);
+  expect(needsView).toEqual(["export", "fit-page", "insert-text", "open-source", "page.next", "page.previous", "reset-aspect", "snap.toggle", "zoom-100"]);
 });
 
 describe("duplicating connectors", () => {
@@ -742,4 +747,34 @@ test("a text placed right after a drop is an undo step of its own, not merged wi
   expect(store.doc.nodes.map((n) => n.type)).toEqual(["file", "text"]);
   store.undo();
   expect(store.doc.nodes.map((n) => n.type)).toEqual(["file"]);
+});
+
+describe("the commands a read-only view still runs", () => {
+  test("Previous page and Next page step the view by one page, and apply only to a figure of several pages", () => {
+    const one = setup();
+    expect([one.command("page.previous").applies(one.ctx()), one.command("page.next").applies(one.ctx())]).toEqual([false, false]);
+    const two = setup((d) => void d.pages.push(createPage("a4-portrait", d.pages.map((p) => p.id), "Page 2")));
+    expect([two.command("page.previous").applies(two.ctx()), two.command("page.next").applies(two.ctx())]).toEqual([true, true]);
+    two.command("page.next").run(two.ctx());
+    two.command("page.previous").run(two.ctx());
+    expect(two.view.calls).toEqual(["step:1", "step:-1"]);
+    expect(two.command("page.next").name).toBe("Next page");
+    expect(two.command("page.previous").name).toBe("Previous page");
+    expect([two.command("page.next").needsView, two.command("page.previous").needsView]).toEqual([true, true]);
+  });
+
+  test("only the commands that change nothing in the figure are readOnlySafe", () => {
+    const { plugin } = setup();
+    expect(plugin.registries.commands.all().filter((c) => c.readOnlySafe).map((c) => c.id).sort()).toEqual(["fit-page", "open-source", "page.next", "page.previous", "zoom-100"]);
+  });
+
+  test("the palette offers a read-only view those commands, and no other", () => {
+    const { plugin, view } = setup((d) => { fileNode(d, { id: "p-xxxx" }); });
+    view.selection = ["p-xxxx"];
+    view.readOnly = true;
+    const offered = plugin.commands.filter((c) => c.checkCallback(true)).map((c) => c.id).sort();
+    expect(offered).toEqual(["lf-fit-page", "lf-open-source", "lf-zoom-100"]);
+    plugin.commands.find((c) => c.id === "lf-fit-page").checkCallback(false);
+    expect(view.calls).toEqual(["fit"]);
+  });
 });

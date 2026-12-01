@@ -59,7 +59,7 @@ vi.mock("obsidian", () => ({
   setIcon: () => {},
 }));
 
-const { PointerController, isPanPress } = await import("../../src/view/pointer");
+const { PointerController, isPanPress, isViewOnlyPanPress } = await import("../../src/view/pointer");
 const { SelectionState } = await import("../../src/view/selection");
 const { Viewport } = await import("../../src/view/viewport");
 const { Intake } = await import("../../src/links/intake");
@@ -832,4 +832,31 @@ describe("note cards", () => {
     expect(view.resolvedCache.has("C")).toBe(false);
     expect(render).toHaveBeenLastCalledWith({}, "## Legend\nBody", expect.anything(), "Notes/a.md", expect.anything());
   });
+});
+
+test("in view-only mode a left press pans, unless it is on something with a click of its own", async () => {
+  const { LIVE_LINKS, NODE_GRIP } = await import("../../src/constants");
+  const stage = document.createElement("div");
+  /** A new element of `tag` (and class) inside `parent`. */
+  const add = (parent: HTMLElement, tag: string, cls = ""): HTMLElement => {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    parent.appendChild(el);
+    return el;
+  };
+  const node = add(stage, "div", "lf-node");
+  add(add(node, "div", "lf-badge"), "i");
+  const live = add(node, "div", LIVE_LINKS);
+  add(live, "a");
+  add(live, "p");
+  add(add(node, "div", NODE_GRIP), "span");
+  add(node, "img");
+  const on = (selector: string) => stage.querySelector(selector)!;
+  expect(isViewOnlyPanPress({ button: 0, target: on("img") })).toBe(true);
+  expect(isViewOnlyPanPress({ button: 0, target: on("p") })).toBe(true);
+  expect(isViewOnlyPanPress({ button: 0, target: stage })).toBe(true);
+  expect(isViewOnlyPanPress({ button: 2, target: on("img") })).toBe(false);
+  expect(isViewOnlyPanPress({ button: 0, target: on(".lf-badge i") })).toBe(false);
+  expect(isViewOnlyPanPress({ button: 0, target: on("a") })).toBe(false);
+  expect(isViewOnlyPanPress({ button: 0, target: on("span") })).toBe(false);
 });

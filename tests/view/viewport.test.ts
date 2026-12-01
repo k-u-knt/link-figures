@@ -1,4 +1,4 @@
-import { Viewport, focusPageOf, nearestPage, pageInFocus, pagePointAt, pageWorldRect } from "../../src/view/viewport";
+import { PanZoomGesture, Viewport, pageStep, focusPageOf, nearestPage, pageInFocus, pagePointAt, pageWorldRect } from "../../src/view/viewport";
 import { createDocument, createPage } from "../../src/model/defaults";
 import { MM_TO_PX } from "../../src/constants";
 
@@ -134,4 +134,65 @@ describe("focusPageOf", () => {
     expect(focusPageOf(null, d.pages, d.pages[0])).toBe(d.pages[0]);
     expect(focusPageOf("gone", d.pages, d.pages[0])).toBe(d.pages[0]);
   });
+});
+
+describe("PanZoomGesture", () => {
+  test("one pointer pans by what it moved", () => {
+    const v = new Viewport(); const g = new PanZoomGesture();
+    expect(g.down(1, { x: 10, y: 10 })).toBe(true);
+    expect(g.move(1, { x: 25, y: 4 }, v)).toBe(true);
+    expect([v.tx, v.ty, v.zoom]).toEqual([15, -6, 1]);
+  });
+  test("two pointers moving apart zoom about their midpoint, which stays put", () => {
+    const v = new Viewport(); const g = new PanZoomGesture();
+    g.down(1, { x: 100, y: 100 }); g.down(2, { x: 200, y: 100 });
+    const before = v.toWorld({ x: 150, y: 100 });
+    g.move(1, { x: 50, y: 100 }, v); g.move(2, { x: 250, y: 100 }, v);
+    expect(v.zoom).toBeCloseTo(2);
+    expect(v.toScreen(before).x).toBeCloseTo(150); expect(v.toScreen(before).y).toBeCloseTo(100);
+  });
+  test("two pointers moving together pan without zooming", () => {
+    const v = new Viewport(); const g = new PanZoomGesture();
+    g.down(1, { x: 0, y: 0 }); g.down(2, { x: 100, y: 0 });
+    g.move(1, { x: 0, y: 30 }, v); g.move(2, { x: 100, y: 30 }, v);
+    expect(v.zoom).toBeCloseTo(1); expect(v.tx).toBeCloseTo(0); expect(v.ty).toBeCloseTo(30);
+  });
+  test("a third pointer is not taken, and its moves change nothing", () => {
+    const v = new Viewport(); const g = new PanZoomGesture();
+    g.down(1, { x: 0, y: 0 }); g.down(2, { x: 100, y: 0 });
+    expect(g.down(3, { x: 500, y: 500 })).toBe(false);
+    expect(g.move(3, { x: 0, y: 0 }, v)).toBe(false);
+    expect([v.tx, v.ty, v.zoom, g.size]).toEqual([0, 0, 1, 2]);
+  });
+  test("after one of two lifts, the other pans on without a jump", () => {
+    const v = new Viewport(); const g = new PanZoomGesture();
+    g.down(1, { x: 0, y: 0 }); g.down(2, { x: 100, y: 0 });
+    expect(g.up(2)).toBe(true);
+    g.move(1, { x: 7, y: 9 }, v);
+    expect([v.tx, v.ty, v.zoom]).toEqual([7, 9, 1]);
+  });
+  test("two pointers at one point do not zoom", () => {
+    const v = new Viewport(); const g = new PanZoomGesture();
+    g.down(1, { x: 50, y: 50 }); g.down(2, { x: 50, y: 50 });
+    g.move(2, { x: 60, y: 50 }, v);
+    expect(Number.isFinite(v.zoom)).toBe(true); expect(v.zoom).toBe(1);
+  });
+  test("clear forgets every pointer", () => {
+    const g = new PanZoomGesture(); g.down(1, { x: 0, y: 0 }); g.clear();
+    expect([g.size, g.has(1), g.up(1)]).toEqual([0, false, false]);
+  });
+});
+
+test("pageStep gives the page so many places on, kept within the figure", () => {
+  const doc = createDocument("a4-portrait");
+  doc.pages.push(createPage("a4-portrait", doc.pages.map((p) => p.id), "Page 2"));
+  doc.pages.push(createPage("a4-portrait", doc.pages.map((p) => p.id), "Page 3"));
+  const [a, b, c] = doc.pages;
+  expect(pageStep(doc.pages, a, 1)).toBe(b);
+  expect(pageStep(doc.pages, b, 1)).toBe(c);
+  expect(pageStep(doc.pages, c, 1)).toBe(c);
+  expect(pageStep(doc.pages, a, -1)).toBe(a);
+  expect(pageStep(doc.pages, c, -2)).toBe(a);
+  const stranger = createPage("a4-portrait", doc.pages.map((p) => p.id), "Elsewhere");
+  expect(pageStep(doc.pages, stranger, 1)).toBe(stranger);
 });

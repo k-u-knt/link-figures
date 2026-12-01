@@ -107,6 +107,15 @@ export function isPanPress(ev: { button: number; target: EventTarget | null }, s
   return (ev.button === 1 && !isLivePress(ev.target)) || (ev.button === 0 && spaceHeld);
 }
 
+/**
+ * Whether a press pans the canvas in a view-only view (see `LinkFiguresPlugin.viewOnly`), where nothing is selected or
+ * moved: any press of the left button (a finger and a pen are one), but for one on something with a click of its own
+ * (`isOwnClick`: a link badge, a link in a card, a note card's label), which a tap still opens.
+ */
+export function isViewOnlyPanPress(ev: { button: number; target: EventTarget | null }): boolean {
+  return ev.button === 0 && !isOwnClick(ev.target);
+}
+
 /** What a press turns into once it has travelled far enough. A `move` that has nothing to move becomes a marquee: see `begin`. */
 type Intent =
   | { kind: "move" }

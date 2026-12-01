@@ -606,9 +606,12 @@ function builtinCommands(): Command[] {
       applies: (ctx) => ctx.store.doc.pages.length > 1,
       run: deletePage,
     },
-    { id: "fit-page", name: "Fit page", icon: "maximize", group: "view", menu: ["page", "canvas"], needsView: true, applies: () => true, run: (ctx) => editor(ctx).fitPage() },
+    // The view commands change nothing in the figure: a read-only view runs them too (`readOnlySafe`).
+    pageStepCommand("page.previous", "Previous page", "chevron-up", -1),
+    pageStepCommand("page.next", "Next page", "chevron-down", 1),
+    { id: "fit-page", name: "Fit page", icon: "maximize", group: "view", menu: ["page", "canvas"], readOnlySafe: true, needsView: true, applies: () => true, run: (ctx) => editor(ctx).fitPage() },
     snapToggle,
-    { id: "zoom-100", name: "Zoom to 100%", icon: "search", group: "view", menu: ["canvas"], needsView: true, applies: () => true, run: (ctx) => editor(ctx).zoomTo(1) },
+    { id: "zoom-100", name: "Zoom to 100%", icon: "search", group: "view", menu: ["canvas"], readOnlySafe: true, needsView: true, applies: () => true, run: (ctx) => editor(ctx).zoomTo(1) },
     { id: "export", name: "Export", icon: "download", group: "export", menu: ["page", "canvas"], needsView: true, applies: () => true, run: (ctx) => editor(ctx).requestExport() },
     {
       id: "open-source",
@@ -634,6 +637,11 @@ function builtinCommands(): Command[] {
   ];
 }
 
+/** "Previous page" and "Next page": the view fits the page `by` places on, in a figure of more than one page. */
+function pageStepCommand(id: string, name: string, icon: string, by: number): Command {
+  return { id, name, icon, group: "view", readOnlySafe: true, needsView: true, applies: (ctx) => ctx.store.doc.pages.length > 1, run: (ctx) => editor(ctx).stepPage(by) };
+}
+
 /**
  * Puts the built-in commands in the registry, which the toolbar is generated from, and in Obsidian's command palette,
  * where each acts on the active figure view. None has a default hotkey: the stage's own key handler owns Cmd+Z,
@@ -652,7 +660,8 @@ export function registerPaletteCommand(plugin: LinkFiguresPlugin, command: Comma
     name: command.name,
     checkCallback: (checking) => {
       const view = plugin.activeFigureView();
-      if (!view || view.readOnly || !command.applies(view.commandContext())) return false;
+      // A read-only view is offered only what changes nothing, as its toolbar and its `runCommand` have it.
+      if (!view || (view.readOnly && !command.readOnlySafe) || !command.applies(view.commandContext())) return false;
       if (!checking) view.runCommand(command);
       return true;
     },

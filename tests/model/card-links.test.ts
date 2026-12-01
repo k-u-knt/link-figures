@@ -1,4 +1,4 @@
-import { cardLinks, firstLink, renameInCardText, stripBlockIds } from "../../src/model/card-links";
+import { cardLinks, codeRanges, firstLink, renameInCardText, stripBlockIds } from "../../src/model/card-links";
 
 describe("cardLinks", () => {
   test("parses `![[a#h|x]]` and `[[b#^id]]` with offsets", () => {
@@ -56,5 +56,42 @@ describe("stripBlockIds", () => {
     for (const text of ["x ^2", "E = mc ^2\n", "a ^b c", "word^id", "note ^not_an.id", "x ^id trailing", "`x ^id`", "```\nkeep ^id\n```"]) {
       expect(stripBlockIds(text)).toBe(text);
     }
+  });
+});
+
+describe("codeRanges: inline code spans", () => {
+  /** The inline code of `text`, as the text of each span. */
+  const spans = (text: string) => codeRanges(text).map(([a, b]) => text.slice(a, b));
+
+  test("a run of backticks to the next run of the same length", () => {
+    expect(spans("a `b` c")).toEqual(["`b`"]);
+    expect(spans("a ``b ` c`` d")).toEqual(["``b ` c``"]);
+    expect(spans("`a` and `b`")).toEqual(["`a`", "`b`"]);
+  });
+
+  test("a run of another length inside is text, and closes nothing", () => {
+    expect(spans("`a `` b` c")).toEqual(["`a `` b`"]);
+    expect(spans("``a ` b")).toEqual([]);
+  });
+
+  test("a run that nothing closes is skipped, and the next run may open a span", () => {
+    expect(spans("`` then `x`")).toEqual(["`x`"]);
+    expect(spans("only ` one")).toEqual([]);
+  });
+
+  test("a span ends within its paragraph: a blank line (spaces and tabs on it or not) closes nothing across it", () => {
+    expect(spans("`a\n\nb`")).toEqual([]);
+    expect(spans("`a\n \t\nb` and `c`")).toEqual(["` and `"]);
+    expect(spans("`a\nb`")).toEqual(["`a\nb`"]);
+  });
+
+  test("what is closed is not opened again: spans do not overlap", () => {
+    expect(spans("`a`b`c`")).toEqual(["`a`", "`c`"]);
+    expect(spans("`a`b`")).toEqual(["`a`"]);
+  });
+
+  test("a span that starts inside a fenced block is the block's, not one of its own", () => {
+    const text = "```\n`x`\n```\n`y`";
+    expect(spans(text)).toEqual(["```\n`x`\n```\n", "`y`"]);
   });
 });

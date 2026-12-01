@@ -36,11 +36,11 @@ import { Inspector } from "./inspector";
 import { ItemBar, wireItemBar, type ItemBarWiring } from "./item-bar";
 import { NodeHost } from "./node-host";
 import { PageLayer } from "./page-layer";
-import { isEditable, isPanPress, PointerController } from "./pointer";
+import { isEditable, isPanPress, isViewOnlyPanPress, PointerController } from "./pointer";
 import { SelectionState } from "./selection";
 import { Toolbar } from "./toolbar";
 import { scrollsUnderWheel } from "./wheel";
-import { focusPageOf, nearestPage, pageInFocus, pageWorldRect, Viewport } from "./viewport";
+import { focusPageOf, nearestPage, pageInFocus, pageStep, pageWorldRect, PanZoomGesture, Viewport } from "./viewport";
 
 /** What stands in for a document while none is loaded, so `store` is never undefined. It is never written to a file. */
 const blankDocument = (): Document => createDocument(DEFAULT_SETTINGS.defaultPreset);
@@ -96,8 +96,20 @@ export class LinkFiguresView extends TextFileView implements EditorView {
   /** The bar above the one selected card (see `ItemBar`), in the stage's screen space, and its hooks (`wireItemBar`). */
   private itemBar!: ItemBarWiring;
 
-  /** True while the file could not be read: nothing may be written, and `getViewData` returns the text as it was. */
-  readOnly = false;
+  /**
+   * True while the file could not be read (or was damaged and could not be backed up): the view holds it as it is,
+   * nothing may be written, and `getViewData` returns the text as it was.
+   */
+  held = false;
+
+  /**
+   * Whether this view may neither edit nor write its figure: it is held, or the plugin is view-only (on a phone or a
+   * tablet, see `LinkFiguresPlugin.viewOnly`). Every edit path asks this. A view-only view that is not held still
+   * follows its file: what asks whether the file's state is usable asks `held`.
+   */
+  get readOnly(): boolean {
+    return this.held || this.plugin.viewOnly === true;
+  }
   /**
    * Obsidian's TextFileView (not in its typings): when the file changes on disk while the view has an edit not yet
    * saved, a plain-text view merges base, ours and theirs line by line, which for the figure's JSON can give two node
@@ -185,8 +197,8 @@ export class LinkFiguresView extends TextFileView implements EditorView {
   private chromeFrame: number | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private spaceHeld = false;
-  /** The pointer that is dragging the canvas, and where it was last seen (client coordinates). */
-  private panning: { pointerId: number; x: number; y: number } | null = null;
+  /** The pointers that are dragging the canvas: one pans it, two pinch-zoom it (see `PanZoomGesture`). */
+  private readonly panZoom = new PanZoomGesture();
 
   constructor(leaf: WorkspaceLeaf, readonly plugin: LinkFiguresPlugin) {
     super(leaf);
@@ -366,12 +378,12 @@ export class LinkFiguresView extends TextFileView implements EditorView {
     } catch {
       return false;
     }
-    if (this.file !== file || !this.loaded || this.readOnly || disk === this.diskText) return false;
+    if (this.file !== file || !this.loaded || this.held || disk === this.diskText) return false;
     const internals = this as unknown as { lastSavedData?: string | null };
     if ("lastSavedData" in internals) internals.lastSavedData = disk;
     this.data = disk;
     this.setViewData(disk, false);
-    if (clear || !this.loaded || this.readOnly) return false;
+    if (clear || !this.loaded || this.held) return false;
     if (this.unsaved) this.requestSave();
     return true;
   }
@@ -387,7 +399,7 @@ export class LinkFiguresView extends TextFileView implements EditorView {
     } catch {
       return;
     }
-    if (this.file !== file || !this.loaded || this.readOnly || disk === saved || disk === this.data) return;
+    if (this.file !== file || !this.loaded || this.held || disk === saved || disk === this.data) return;
     // Obsidian's record of the file is brought in line too, so its next save and reload compare against this text.
     const internals = this as unknown as { lastSavedData?: string | null };
     if ("lastSavedData" in internals) internals.lastSavedData = disk;
@@ -402,9 +414,11 @@ export class LinkFiguresView extends TextFileView implements EditorView {
 
   getViewData(): string {
     if (this.savingText !== null) return this.savingText;
-    if (this.readOnly) return this.rawText;
+    if (this.held) return this.rawText;
     // Nothing of ours is loaded: hand back what Obsidian holds rather than the stand-in document.
     if (!this.loaded) return this.data;
+    // A view-only view hands back the text it read, whatever its store holds.
+    if (this.readOnly) return this.rawText;
     const text = serializeFigureFile(this.store.doc, this.parsed);
     // An untouched figure goes back byte for byte, so merely opening a hand-edited file never reformats it.
     return text === this.serializedAtLoad ? this.rawText : text;
@@ -437,7 +451,7 @@ export class LinkFiguresView extends TextFileView implements EditorView {
       return;
     }
     // The same file read again (not a different one, which comes with `clear`): when only link targets differ, the open figure is kept as it is.
-    const reload = !clear && this.loaded && !this.readOnly;
+    const reload = !clear && this.loaded && !this.held;
     if (reload && this.adoptReload(data, loaded)) return;
     if (reload && this.unsaved && this.adoptLinkUpdate(data, loaded)) return;
     // The file's version replaces the open figure: edits not yet saved are gone, and the user is told, whoever wrote it
@@ -449,7 +463,7 @@ export class LinkFiguresView extends TextFileView implements EditorView {
     }
     this.unsaved = false;
     this.clearError();
-    this.readOnly = false;
+    this.held = false;
     // Said once per type as the figure opens, not again each time the file is read back.
     if (!reload) {
       for (const report of hookFailureReports(loaded.hookFailures)) {
@@ -580,7 +594,7 @@ export class LinkFiguresView extends TextFileView implements EditorView {
     if (this.file !== file || !this.loaded || this.readOnly) return false;
     if (backup === null) {
       // Held: the figure stays as it is in memory, for the user to copy from, and nothing writes the file.
-      this.readOnly = true;
+      this.held = true;
       this.rawText = damaged;
       this.disarmTool();
       this.renderChrome();
@@ -653,7 +667,7 @@ export class LinkFiguresView extends TextFileView implements EditorView {
    * selection, the drawn panels and the undo history stay; a panel keeps showing what it showed until its new target is resolved.
    */
   reloadLinks(text: string): void {
-    if (!this.loaded || this.readOnly) return;
+    if (!this.loaded || this.held) return;
     let links: ParsedFigureFile["links"];
     try {
       links = parseFigureFile(text).links;
@@ -672,7 +686,7 @@ export class LinkFiguresView extends TextFileView implements EditorView {
    * from the file's Links entries now (`applyLinkEntriesOfType`), as a links reload does, so the next save keeps them.
    */
   typeRegistered(type: Pick<NodeType, "type" | "linkField">): void {
-    if (!this.loaded || this.readOnly || !type.linkField) return;
+    if (!this.loaded || this.held || !type.linkField) return;
     const { doc, changedIds } = applyLinkEntriesOfType(this.store.doc, this.parsed.links, type.type);
     if (changedIds.length > 0) this.store.replace(doc, "links", { keepHistory: true });
   }
@@ -684,7 +698,7 @@ export class LinkFiguresView extends TextFileView implements EditorView {
    */
   private onVaultRename(file: TAbstractFile, oldPath: string): void {
     const figurePath = this.file?.path;
-    if (!(file instanceof TFile) || !figurePath || !this.loaded || this.readOnly) return;
+    if (!(file instanceof TFile) || !figurePath || !this.loaded || this.held) return;
     const renames = renamedLinkFiles(oldPath, file.path, figurePath, this.plugin.access, (omitMd) =>
       this.app.metadataCache.fileToLinktext(file, figurePath, omitMd),
     );
@@ -743,7 +757,7 @@ export class LinkFiguresView extends TextFileView implements EditorView {
   /** The figure file was modified. Whoever wrote it, if it was not this view, its Links section may have been rewritten. */
   private async onExternalModify(): Promise<void> {
     const file = this.file;
-    if (!file || !this.loaded || this.readOnly) return;
+    if (!file || !this.loaded || this.held) return;
     let text: string;
     try {
       text = await this.app.vault.cachedRead(file);
@@ -759,7 +773,7 @@ export class LinkFiguresView extends TextFileView implements EditorView {
   clear(): void {
     this.setDocument(blankDocument(), emptyParsed());
     this.loaded = false;
-    this.readOnly = false;
+    this.held = false;
     this.rawText = "";
     this.diskText = "";
     this.renamesSinceRead.clear();
@@ -775,7 +789,7 @@ export class LinkFiguresView extends TextFileView implements EditorView {
 
   /** Replaces the stage content with a banner and the raw text, and makes the view read-only. */
   showError(message: string, raw: string): void {
-    this.readOnly = true;
+    this.held = true;
     this.rawText = raw;
     this.ensureDom();
     this.disarmTool();
@@ -813,6 +827,11 @@ export class LinkFiguresView extends TextFileView implements EditorView {
     this.fitPageTo(focusPageOf(this.pinnedPage, this.store.doc.pages, this.currentPage()));
   }
 
+  stepPage(by: number): void {
+    const pages = this.store.doc.pages;
+    this.fitPageTo(pageStep(pages, focusPageOf(this.pinnedPage, pages, this.currentPage()), by));
+  }
+
   /** Sets the zoom (1 is 100%) and puts the current page (or the page a right-click focused) in the middle of the stage. */
   zoomTo(z: number): void {
     const stage = this.stageSize();
@@ -848,10 +867,11 @@ export class LinkFiguresView extends TextFileView implements EditorView {
 
   /**
    * A pointerdown that pans the canvas (middle button, or the left with the space bar held), which the pointer controller
-   * leaves alone. Not a middle press on a link in a card, which opens the link (see `isPanPress`).
+   * leaves alone. Not a middle press on a link in a card, which opens the link (see `isPanPress`). In a view-only view
+   * every left press does, a finger's included (see `isViewOnlyPanPress`).
    */
   isPanGesture(ev: PointerEvent): boolean {
-    return isPanPress(ev, this.spaceHeld);
+    return isPanPress(ev, this.spaceHeld) || (this.plugin.viewOnly === true && isViewOnlyPanPress(ev));
   }
 
   requestExport(): void {
@@ -1129,7 +1149,8 @@ export class LinkFiguresView extends TextFileView implements EditorView {
   private ensureDom(): void {
     if (this.stageEl) return;
     this.contentEl.empty();
-    const root = this.contentEl.createDiv({ cls: "lf-view" });
+    // A view-only view is laid out and takes touches differently: see "View only" in styles.css.
+    const root = this.contentEl.createDiv({ cls: this.plugin.viewOnly === true ? ["lf-view", "lf-view-only"] : "lf-view" });
     this.toolbarEl = root.createDiv({ cls: "lf-toolbar" });
     const main = root.createDiv({ cls: "lf-main" });
     this.stageEl = main.createDiv({ cls: "lf-stage" });
@@ -1169,18 +1190,26 @@ export class LinkFiguresView extends TextFileView implements EditorView {
     return this.pointer?.busy() ?? false;
   }
 
-  /** Wheel zoom and pan, and drag-to-pan with the middle button or the space bar. */
+  /** Wheel zoom and pan, and drag-to-pan with the middle button or the space bar (in a view-only view, with any finger; two pinch). */
   private wireStageInput(): void {
     const stage = this.stageEl;
+    // On a phone or a tablet Obsidian's workspace takes a swipe for its own (the sidebars, the pull-down action, back
+    // and forward), unless an element under the finger says not to, as its Canvas does: a view-only stage's touches
+    // pan and pinch the figure, and are only that.
+    if (this.plugin.viewOnly === true) stage.dataset.ignoreSwipe = "true";
     // Not passive: zooming must stop the wheel from also doing what the page would do with it.
     this.registerDomEvent(stage, "wheel", (ev) => this.onWheel(ev), { passive: false });
     this.registerDomEvent(stage, "pointerdown", (ev) => this.onPointerDown(ev));
     this.registerDomEvent(stage, "pointermove", (ev) => this.onPointerMove(ev));
     this.registerDomEvent(stage, "pointerup", (ev) => this.endPan(ev));
     this.registerDomEvent(stage, "pointercancel", (ev) => this.endPan(ev));
+    this.registerDomEvent(stage, "lostpointercapture", (ev) => this.endPan(ev));
     this.registerDomEvent(stage, "keydown", (ev) => this.onSpace(ev, true));
     this.registerDomEvent(stage, "keyup", (ev) => this.onSpace(ev, false));
-    this.registerDomEvent(stage, "blur", () => this.setSpaceHeld(false));
+    this.registerDomEvent(stage, "blur", () => {
+      this.setSpaceHeld(false);
+      this.dropPan();
+    });
   }
 
   private onWheel(ev: WheelEvent): void {
@@ -1196,26 +1225,34 @@ export class LinkFiguresView extends TextFileView implements EditorView {
   private onPointerDown(ev: PointerEvent): void {
     // A press of the left button is a new focus: the page a right-click focused is let go of.
     if (ev.button === 0) this.pinnedPage = null;
-    if (this.errorEl || this.panning) return;
-    if (!this.isPanGesture(ev)) return;
+    if (this.errorEl) return;
+    // A second pointer joins the first only where every press pans (a second finger: a pinch); a third is not taken.
+    if (this.panZoom.size > 0 && this.plugin.viewOnly !== true) return;
+    if (!this.isPanGesture(ev) || !this.panZoom.down(ev.pointerId, this.stagePoint(ev))) return;
     ev.preventDefault();
-    this.panning = { pointerId: ev.pointerId, x: ev.clientX, y: ev.clientY };
-    this.stageEl.setPointerCapture(ev.pointerId);
+    try {
+      this.stageEl.setPointerCapture(ev.pointerId);
+    } catch {
+      // Without capture the drag still follows the pointer while it is over the stage.
+    }
     this.stageEl.classList.add("lf-panning");
   }
 
   private onPointerMove(ev: PointerEvent): void {
-    const pan = this.panning;
-    if (!pan || ev.pointerId !== pan.pointerId) return;
-    this.viewport.panBy(ev.clientX - pan.x, ev.clientY - pan.y);
-    pan.x = ev.clientX;
-    pan.y = ev.clientY;
+    // First, so that a pointer that only moves over the stage reads no layout (`stagePoint`).
+    if (!this.panZoom.has(ev.pointerId)) return;
+    this.panZoom.move(ev.pointerId, this.stagePoint(ev), this.viewport);
     this.applyViewport();
   }
 
+  /** A pointer that was dragging the canvas is up, cancelled or lost: the others, if any, go on. */
   private endPan(ev: PointerEvent): void {
-    if (!this.panning || ev.pointerId !== this.panning.pointerId) return;
-    this.panning = null;
+    if (this.panZoom.up(ev.pointerId) && this.panZoom.size === 0) this.stageEl.classList.remove("lf-panning");
+  }
+
+  /** The stage no longer hears its pointers (it lost the focus): none is dragging the canvas. */
+  private dropPan(): void {
+    this.panZoom.clear();
     this.stageEl.classList.remove("lf-panning");
   }
 

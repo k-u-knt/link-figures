@@ -5,5 +5,5 @@
   "minAppVersion": "1.14.0",
   "description": "Page-based figure and slide editor where every panel is a live link to its source.",
   "author": "Kenta Ninomiya",
-  "isDesktopOnly": true
+  "isDesktopOnly": false
 }

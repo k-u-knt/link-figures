@@ -31,6 +31,8 @@ export interface FigureViewLike {
   currentPage(): Page;
   setSelection(ids: NodeId[]): void;
   fitPage(): void;
+  /** Fits the page `by` places after the current one (before it, for a negative `by`); the first or the last when there are not so many. */
+  stepPage(by: number): void;
   zoomTo(z: number): void;
   requestExport(): void;
   /** The tool that the next press on a page places, or null. */
@@ -230,8 +232,10 @@ export interface Command<A = unknown, R = unknown> {
    */
   itemBar?: string[];
   /**
-   * True for a command that changes nothing in the figure (Open source), which a read-only view still runs: its item bar
-   * lists only such commands, and its `runCommand` lets them through.
+   * True for a command that changes nothing in the figure (Open source, Fit page, Next page), which a read-only view
+   * still runs: its toolbar enables and its item bar lists only such commands, the palette offers only them, and its
+   * `runCommand` lets them through. A view is read-only when its file could not be read, and wherever figures are only
+   * looked at (a phone, a tablet).
    */
   readOnlySafe?: true;
   /** Where the command sits in the bar: lower first; without it, after those that have one, in the registry's order. */

@@ -27,7 +27,8 @@ export class Toolbar {
     for (const command of commands) {
       const button = this.buttons.get(command.id);
       if (!button) continue;
-      button.disabled = this.view.readOnly || !applies(command, ctx);
+      // A read-only view runs only what changes nothing in the figure (`Command.readOnlySafe`).
+      button.disabled = (this.view.readOnly && !command.readOnlySafe) || !applies(command, ctx);
       const state = stateOf(command, ctx);
       const name = state.name ?? command.name;
       const icon = state.icon ?? command.icon ?? "square";
@@ -63,5 +64,7 @@ export class Toolbar {
       });
       this.buttons.set(command.id, button);
     }
+    // On a phone or a tablet: says why the toolbar is so short (its disabled buttons are hidden there, see styles.css).
+    if (this.view.plugin.viewOnly === true) this.el.createDiv({ cls: "lf-view-only-note", text: "View only" });
   }
 }

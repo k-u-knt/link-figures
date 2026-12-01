@@ -71,7 +71,7 @@ function figure(): Document {
 const textOf = (doc: Document) => serializeFigureFile(doc, { ...emptyParsed(), preamble: "Notes.\n" });
 
 /** A view as Obsidian would have built it, with the parts that need a browser replaced by recorders. */
-function setup(initial: Document = figure()) {
+function setup(initial: Document = figure(), options: { viewOnly?: boolean } = {}) {
   const vaultHandlers = new Map<string, ((...args: unknown[]) => void)[]>();
   const on = (name: string, cb: (...args: unknown[]) => void) => {
     vaultHandlers.set(name, [...(vaultHandlers.get(name) ?? []), cb]);
@@ -83,7 +83,7 @@ function setup(initial: Document = figure()) {
   const app = { vault: { on, cachedRead: vi.fn(async () => disk.text) }, metadataCache: { on, fileToLinktext } };
   /** The files that a linktext finds, the figure's own folder aside: by default none. */
   const resolveLink = vi.fn((_path: string, _from: string): { path: string; extension: string } | null => null);
-  const plugin = { app, registries: { nodeTypes: { get: () => undefined } }, access: { resolveLink }, decoders: {}, figureWrites: new FigureWrites() };
+  const plugin = { app, registries: { nodeTypes: { get: () => undefined } }, access: { resolveLink }, decoders: {}, figureWrites: new FigureWrites(), viewOnly: options.viewOnly === true };
   const view = new LinkFiguresView({ app } as never, plugin as never);
   const internals = view as unknown as Record<string, unknown>;
 
@@ -98,6 +98,7 @@ function setup(initial: Document = figure()) {
     stageEl: {
       clientWidth: 0,
       clientHeight: 0,
+      dataset: {},
       createDiv: () => ({ createDiv: () => ({}), createEl: () => ({}), remove: () => {} }),
       classList: { toggle: vi.fn() },
       style: { setProperty: vi.fn(), removeProperty: vi.fn() },
@@ -898,5 +899,163 @@ describe("openLink with OPEN_TAB (a click on a note card's label)", () => {
     view.openLink("Notes/a.md#Legend", OPEN_TAB);
     expect(workspace.setActiveLeaf).not.toHaveBeenCalled();
     expect(workspace.openLinkText).toHaveBeenCalledWith("Notes/a.md#Legend", expect.any(String), "tab");
+  });
+});
+
+describe("dragging the canvas", () => {
+  /** A view whose stage takes pointer events, and the stage's listeners as the view registered them (`wireStageInput`). */
+  function onStage(viewOnly: boolean) {
+    const t = setup(figure(), { viewOnly });
+    const classes = new Set<string>();
+    const stage = {
+      clientWidth: 400,
+      clientHeight: 600,
+      dataset: {} as Record<string, string>,
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 600 }),
+      setPointerCapture: vi.fn(),
+      classList: { add: (c: string) => void classes.add(c), remove: (c: string) => void classes.delete(c), toggle: (c: string, on: boolean) => void (on ? classes.add(c) : classes.delete(c)) },
+      style: { setProperty: vi.fn(), removeProperty: vi.fn() },
+    };
+    const listeners = new Map<string, ((ev?: unknown) => void)[]>();
+    Object.assign(t.view as unknown as Record<string, unknown>, {
+      stageEl: stage,
+      // Obsidian's: the listeners are kept by event name, as the stage would call them.
+      registerDomEvent: (_el: unknown, type: string, fn: (ev?: unknown) => void) => void listeners.set(type, [...(listeners.get(type) ?? []), fn]),
+    });
+    (t.view as unknown as { wireStageInput(): void }).wireStageInput();
+    const fire = (type: string, ev?: unknown) => (listeners.get(type) ?? []).forEach((fn) => fn(ev));
+    const target = { closest: () => null };
+    const ev = (pointerId: number, x: number, y: number, button = 0) => ({ pointerId, button, clientX: x, clientY: y, target, preventDefault: vi.fn() });
+    const v = t.view.viewport;
+    v.tx = 0; v.ty = 0; v.zoom = 1;
+    return { view: t.view, v, classes, stage, ev, fire, down: (e: unknown) => fire("pointerdown", e), move: (e: unknown) => fire("pointermove", e), up: (e: unknown) => fire("pointerup", e) };
+  }
+
+  test("a view-only stage tells Obsidian's own swipes (the sidebars, pull down, back and forward) to leave its touches alone", () => {
+    expect(onStage(true).stage.dataset.ignoreSwipe).toBe("true");
+    expect(onStage(false).stage.dataset.ignoreSwipe).toBeUndefined();
+  });
+
+  test("in a view-only view a left press (a finger) pans the canvas", () => {
+    const s = onStage(true);
+    s.down(s.ev(1, 100, 100));
+    s.move(s.ev(1, 112, 105));
+    expect([s.v.tx, s.v.ty, s.v.zoom]).toEqual([12, 5, 1]);
+    expect(s.classes.has("lf-panning")).toBe(true);
+    s.up(s.ev(1, 112, 105));
+    expect(s.classes.has("lf-panning")).toBe(false);
+  });
+
+  test("in a view-only view two presses pinch-zoom about their midpoint", () => {
+    const s = onStage(true);
+    s.down(s.ev(1, 100, 300));
+    s.down(s.ev(2, 200, 300));
+    s.move(s.ev(2, 300, 300));
+    expect(s.v.zoom).toBeCloseTo(2);
+    s.up(s.ev(1, 100, 300));
+    expect(s.classes.has("lf-panning")).toBe(true);
+    s.up(s.ev(2, 300, 300));
+    expect(s.classes.has("lf-panning")).toBe(false);
+  });
+
+  test("in an editing view a left press does not pan, and the middle button still does", () => {
+    const s = onStage(false);
+    s.down(s.ev(1, 100, 100));
+    s.move(s.ev(1, 112, 105));
+    expect([s.v.tx, s.v.ty]).toEqual([0, 0]);
+    s.up(s.ev(1, 112, 105));
+    s.down(s.ev(1, 100, 100, 1));
+    s.move(s.ev(1, 90, 130, 1));
+    expect([s.v.tx, s.v.ty, s.v.zoom]).toEqual([-10, 30, 1]);
+  });
+
+  test("in a view-only view a press on a link of its own is not a pan", () => {
+    const s = onStage(true);
+    const badge = { closest: (selector: string) => (selector.includes(".lf-badge") ? {} : null) };
+    s.down({ ...s.ev(1, 100, 100), target: badge });
+    s.move({ ...s.ev(1, 150, 150), target: badge });
+    expect([s.v.tx, s.v.ty]).toEqual([0, 0]);
+  });
+
+  test.each(["pointercancel", "lostpointercapture"])("a pointer the stage hears a %s for is forgotten: the next finger pans, and does not pinch against it", (lost) => {
+    const s = onStage(true);
+    s.down(s.ev(1, 100, 300));
+    s.down(s.ev(2, 200, 300));
+    s.fire(lost, s.ev(1, 100, 300));
+    s.fire(lost, s.ev(2, 200, 300));
+    expect(s.classes.has("lf-panning")).toBe(false);
+    s.down(s.ev(3, 50, 50));
+    s.move(s.ev(3, 60, 70));
+    expect([s.v.tx, s.v.ty, s.v.zoom]).toEqual([10, 20, 1]);
+  });
+
+  test("a stage that loses the focus forgets every pointer", () => {
+    const s = onStage(true);
+    s.down(s.ev(1, 100, 300));
+    s.down(s.ev(2, 200, 300));
+    s.fire("blur");
+    expect(s.classes.has("lf-panning")).toBe(false);
+    s.down(s.ev(3, 50, 50));
+    s.move(s.ev(3, 60, 70));
+    expect([s.v.tx, s.v.ty, s.v.zoom]).toEqual([10, 20, 1]);
+  });
+
+  test("a move of a pointer that is not dragging the canvas reads no layout", () => {
+    const s = onStage(false);
+    const box = vi.spyOn(s.stage, "getBoundingClientRect");
+    s.move(s.ev(1, 10, 10));
+    expect(box).not.toHaveBeenCalled();
+  });
+});
+
+describe("a view-only view (on a phone or a tablet) follows its file", () => {
+  const requestSave = (view: LinkFiguresView) => (view as unknown as { requestSave: ReturnType<typeof vi.fn> }).requestSave;
+
+  test("a source renamed elsewhere: the panel takes the new link, the figure is kept, and nothing is saved", () => {
+    const t = setup(figure(), { viewOnly: true });
+    const store = t.view.store;
+    t.resetCalls();
+    const theirs = t.text0.replace("![[plot.png]]", "![[plot2.png]]");
+
+    t.obsidianLoads(theirs);
+
+    expect(t.view.store).toBe(store);
+    expect(link(t.view, 0)).toBe("plot2.png");
+    expect(t.view.getViewData()).toBe(theirs);
+    expect(t.nodeHost.reset).not.toHaveBeenCalled();
+    expect(t.nodeHost.renderAll).not.toHaveBeenCalled();
+    expect(requestSave(t.view)).not.toHaveBeenCalled();
+  });
+
+  test("the same change, when only the vault's modify event tells of it", async () => {
+    const t = setup(figure(), { viewOnly: true });
+    await t.view.onOpen();
+    t.disk.text = t.text0.replace("![[plot.png]]", "![[plot2.png]]");
+    await t.vaultModifies();
+    expect(link(t.view, 0)).toBe("plot2.png");
+    expect(requestSave(t.view)).not.toHaveBeenCalled();
+  });
+
+  test("any other change is loaded as a reload of the same file: what was resolved is kept", () => {
+    const t = setup(figure(), { viewOnly: true });
+    t.resetCalls();
+    const other = structuredClone(t.view.store.doc);
+    (other.nodes[2] as { text: string }).text = "B";
+    const theirs = textOf(other);
+
+    t.obsidianLoads(theirs);
+
+    expect((t.view.store.doc.nodes[2] as { text: string }).text).toBe("B");
+    expect(t.view.getViewData()).toBe(theirs);
+    expect(t.nodeHost.reset).not.toHaveBeenCalled();
+    expect(requestSave(t.view)).not.toHaveBeenCalled();
+  });
+
+  test("a rename in the vault is taken into the figure it shows, before the file's own update arrives", async () => {
+    const t = setup(figure(), { viewOnly: true });
+    await t.view.onOpen();
+    const rebased = vi.spyOn(t.view.store, "rebasePaths");
+    for (const cb of t.vaultHandlers.get("rename") ?? []) cb(Object.assign(new TFile(), { path: "plot2.png", name: "plot2.png" }), "plot.png");
+    expect(rebased).toHaveBeenCalled();
   });
 });

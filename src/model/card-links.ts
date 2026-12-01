@@ -31,12 +31,31 @@ export function codeRanges(markdown: string): [number, number][] {
   }
   if (open) ranges.push([open.start, markdown.length]);
   const inFence = (at: number) => ranges.some(([a, b]) => at >= a && at < b);
-  const spans: [number, number][] = [];
-  // An inline code span ends within its paragraph: a blank line closes it (a stray backtick pairs with nothing later).
-  for (const m of markdown.matchAll(/(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\1(?!`)/g)) {
-    if (!inFence(m.index)) spans.push([m.index, m.index + m[0].length]);
-  }
+  const spans = inlineCodeSpans(markdown).filter(([start]) => !inFence(start));
   return [...ranges, ...spans].sort((a, b) => a[0] - b[0]);
+}
+
+/**
+ * The inline code spans of `markdown` as [start, end) offsets: from a run of backticks to the next run of the same
+ * length, with no blank line between them (a span ends within its paragraph, so a stray backtick pairs with nothing
+ * later). A run that nothing closes is text, and the run after it may open a span; spans do not overlap. Written as a
+ * scan of the runs, not as one regular expression: that one needs lookbehind, which iOS before 16.4 cannot parse.
+ */
+function inlineCodeSpans(markdown: string): [number, number][] {
+  const runs = [...markdown.matchAll(/`+/g)].map((m) => ({ start: m.index, end: m.index + m[0].length }));
+  const spans: [number, number][] = [];
+  for (let i = 0; i < runs.length; i++) {
+    const open = runs[i];
+    for (let j = i + 1; j < runs.length; j++) {
+      const close = runs[j];
+      if (/\n[ \t]*\n/.test(markdown.slice(open.end, close.start))) break;
+      if (close.end - close.start !== open.end - open.start) continue;
+      spans.push([open.start, close.end]);
+      i = j;
+      break;
+    }
+  }
+  return spans;
 }
 
 /** A wikilink or an embed: `[[…]]` on one line, with no brackets inside. */
